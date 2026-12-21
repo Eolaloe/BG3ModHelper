@@ -400,7 +400,47 @@ public class MainWindowViewModel : ViewModelBase
 
     private void StartCheckUpdates() => _ = CheckUpdatesAsync();
 
-    private async Task CheckUpdatesAsync()
+    /// <summary>
+    /// Returns true for a full Nexus check, false for a quick DB check, null if cancelled.
+    /// Uses the saved default when the user ticked "Remember my choice".
+    /// </summary>
+    private bool? ChooseCheckMode()
+    {
+        var hasNexusKey = !string.IsNullOrWhiteSpace(_settings.NexusAPIKey);
+        var saved       = _settings.DefaultCheckMode ?? "Ask";
+        if (saved.Equals("Quick", StringComparison.OrdinalIgnoreCase)) return false;
+        if (saved.Equals("Full",  StringComparison.OrdinalIgnoreCase) && hasNexusKey) return true;
+
+        // Mods the app can ask Nexus about (identified on Nexus); fall back to all installed mods.
+        var identified = _installedMods.Count(m =>
+            m.NexusModId.HasValue ||
+            _fileIdStore.GetEntry(m.MetaUuid) != null ||
+            _nexusIdDb.LookupByPakFileName(m.PakFileName).Count > 0);
+        if (identified == 0) identified = _installedMods.Count;
+
+        var owner = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.IsActive)
+                    ?? Application.Current.MainWindow;
+        var dlg = new Views.CheckModeDialog(
+            _nexusIdDb.LastUpdated, identified, hasNexusKey,
+            NexusApi.LastKnownHourlyRemaining, NexusApi.LastKnownDailyRemaining);
+        if (owner != null && owner.IsVisible) dlg.Owner = owner;
+        else dlg.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+
+        if (dlg.ShowDialog() != true || dlg.Choice == null) return null;
+
+        if (dlg.RememberChoice)
+        {
+            _settings.DefaultCheckMode = dlg.Choice.Value ? "Full" : "Quick";
+            SettingsStore.Save(_settings);
+        }
+        return dlg.Choice.Value;
+    }
+
+    /// <param name="forceNexusApiCheckChoice">
+    /// true = full check (ask Nexus for every mod), false = quick check (community DB),
+    /// null = use the saved default or ask the user (Settings → DefaultCheckMode).
+    /// </param>
+    private async Task CheckUpdatesAsync(bool? forceNexusApiCheckChoice = null)
     {
         if (_scanRefCount > 0) return;
 
@@ -430,6 +470,23 @@ public class MainWindowViewModel : ViewModelBase
                 "Nothing to check", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
+
+        // Quick (community DB) or Full (ask Nexus for every mod)?
+        // The DB and mod scan above cost no Nexus API requests, so the dialog can show real numbers.
+        bool forceNexusApiCheck;
+        if (forceNexusApiCheckChoice.HasValue)
+            forceNexusApiCheck = forceNexusApiCheckChoice.Value;
+        else
+        {
+            var choice = ChooseCheckMode();
+            if (choice == null)
+            {
+                StatusText = "Update check cancelled.";
+                return;
+            }
+            forceNexusApiCheck = choice.Value;
+        }
+        Logger.Info($"CheckUpdates: mode={(forceNexusApiCheck ? "Full (Nexus API)" : "Quick (community DB)")}");
 
         // Reset API call tracker and files.json cache so stats and data
         // reflect only this check session (new uploads become visible).
@@ -490,7 +547,8 @@ public class MainWindowViewModel : ViewModelBase
                 _fileIdStore,
                 _settings.NexusIsPremium,
                 progress,
-                _userLinks);
+                _userLinks,
+                forceNexusApiCheck);
 
             // Mark active mods based on load order
             var activeUuids = new HashSet<string>(
@@ -552,7 +610,8 @@ public class MainWindowViewModel : ViewModelBase
                     _nexusIdDb,
                     _fileIdStore,
                     _settings.NexusIsPremium,
-                    userLinkStore: _userLinks);
+                    userLinkStore: _userLinks,
+                    forceNexusApiCheck: forceNexusApiCheck);
             }
 
             var _sw = System.Diagnostics.Stopwatch.StartNew();

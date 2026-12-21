@@ -42,7 +42,9 @@ public partial class SettingsWindow : Window
         InitializeComponent();
         _settings        = settings;
         _vm              = vm;
-        MaxHeight = SystemParameters.WorkArea.Height - 20;
+        // Cap to the current monitor and keep on-screen; the content ScrollViewer handles overflow.
+        WindowFit.Attach(this);
+
         // Auto-detect current nxm handler and add to known list.
         // Never add old Helper paths — IsSelfExe guards against that.
         var currentCmd = NxmHandler.ReadCurrentCommand();
@@ -122,6 +124,18 @@ public partial class SettingsWindow : Window
             : BG3ModHelper.Services.FolderWatcherService.GetDefaultDownloadsFolder();
         var ver = typeof(SettingsWindow).Assembly.GetName().Version?.ToString(4) ?? "0.0.0";
         VersionRun.Text = $"{ver}  ({Constants.RELEASE_NAME})";
+
+        // Update check mode combo — "Ask" shows the Quick/Full dialog on every check
+        var checkModes = new[]
+        {
+            new { Label = "Ask every time",                    Value = "Ask"   },
+            new { Label = "Always quick (community database)", Value = "Quick" },
+            new { Label = "Always full (ask Nexus)",           Value = "Full"  },
+        };
+        CheckModeCombo.ItemsSource   = checkModes;
+        CheckModeCombo.SelectedValue = checkModes.FirstOrDefault(
+            m => string.Equals(m.Value, _settings.DefaultCheckMode, StringComparison.OrdinalIgnoreCase))?.Value
+            ?? "Ask";
 
         // Log level combo — populate from enum, select current setting
         var logLevels = new[] { "Debug", "Info", "Warn", "Error" };
@@ -283,6 +297,7 @@ public partial class SettingsWindow : Window
         _settings.DeleteSourceAfterInstall = DeleteSourceCheckBox.IsChecked ?? false;
         _settings.WatchedDownloadFolder   = WatchFolderBox.Text.Trim();
         _settings.LogMinLevel = LogLevelCombo.SelectedItem as string ?? "Info";
+        _settings.DefaultCheckMode = CheckModeCombo.SelectedValue as string ?? "Ask";
 
         // Apply immediately so the new level takes effect without restart.
         if (Enum.TryParse<LogLevel>(_settings.LogMinLevel, out var logLevel))

@@ -25,7 +25,8 @@ public static class UpdateChecker
         ModFileIdStore?     fileIdStore,
         bool                nexusIsPremium,
         IProgress<int>?     progress      = null,
-        UserModLinkStore?   userLinkStore = null)
+        UserModLinkStore?   userLinkStore = null,
+        bool                forceNexusApiCheck = false)
     {
         // === Nexus + mod.io: run pre-fetch in parallel ===
         // updated.json (1 call) and mod.io cache refresh are independent — run concurrently.
@@ -246,8 +247,15 @@ public static class UpdateChecker
                         var storedEntry = sameMod.FirstOrDefault(e => e.NexusFileId == storedFileId);
                         if (storedEntry != null)
                         {
-                            // Variant still in DB → stay on this track (don't jump to another variant).
-                            dbEntry = storedEntry;
+                            // Variant still in DB → stay on this track (don't jump to another variant),
+                            // but follow it to the NEWEST file of the same track (same Nexus file name).
+                            // Pinning to the stored file itself meant a newer upload of the same
+                            // variant (e.g. AllItems 1.1.0 → 1.1.1) was never reported.
+                            dbEntry = sameMod
+                                .Where(e => string.Equals(e.NexusFileName, storedEntry.NexusFileName,
+                                                          StringComparison.OrdinalIgnoreCase))
+                                .OrderByDescending(e => e.NexusFileId)
+                                .FirstOrDefault() ?? storedEntry;
                         }
                         else
                         {
@@ -275,24 +283,53 @@ public static class UpdateChecker
                         mod.NexusModId = dbEntry.NexusModId;
 
                     var userLink = userLinkStore?.GetNexusLink(mod.PakFileName);
+
+                    // Full check ("ask Nexus directly"): don't trust the shared DB's newest file — ask
+                    // Nexus for the newest file on the same track and use it if it is newer than the
+                    // DB's. liveVerified = Nexus confirmed the newest file, so later steps skip their
+                    // own API lookups.
+                    bool liveVerified = false;
+                    if (forceNexusApiCheck && nexusApi != null)
+                    {
+                        var live = await nexusApi.GetLatestFileAsync(dbEntry.NexusModId, dbEntry.NexusFileName);
+                        liveVerified = live != null;
+                        if (live != null && live.NexusFileId > dbEntry.NexusFileId)
+                        {
+                            Logger.Info($"Nexus [{mod.MetaModuleName}] live check: DB fileId={dbEntry.NexusFileId} ({dbEntry.NexusFileVersion}) → Nexus fileId={live.NexusFileId} ({live.NexusFileVersion})");
+                            dbEntry = new PakLookupEntry
+                            {
+                                NexusModId       = dbEntry.NexusModId,
+                                NexusModName     = dbEntry.NexusModName,
+                                NexusUploadedBy  = dbEntry.NexusUploadedBy,
+                                NexusFileName    = string.IsNullOrEmpty(live.NexusFileName) ? dbEntry.NexusFileName : live.NexusFileName,
+                                NexusFileVersion = live.NexusFileVersion,
+                                PakFileName      = dbEntry.PakFileName,
+                                NexusFileId      = live.NexusFileId,
+                                MetaUuid         = dbEntry.MetaUuid,
+                            };
+                        }
+                    }
+
                     bool hasUpdate = HasNexusUpdate(mod, dbEntry, fileIdStore, userLink);
 
-                    // Stale DB fallback: DB says "no update" but DB hasn't been maintained
-                    // for 7+ days AND this mod appears in the recently-updated list.
+                    // Stale DB fallback (quick check): DB says "no update" but DB hasn't been
+                    // maintained for 7+ days AND this mod appears in the recently-updated list.
                     // The DB entry may not reflect the latest fileId — verify via direct API call.
+                    // Skipped when the full check already asked Nexus above.
                     if (!hasUpdate &&
+                        !liveVerified &&
                         nexusApi != null &&
                         nexusDb.IsStale &&
                         recentlyUpdated.Contains(dbEntry.NexusModId))
                     {
                         Logger.Debug($"[PERF] Nexus [{mod.MetaModuleName}] DB stale + in recently-updated — verifying via API");
-                        var latestFile = await nexusApi.GetLatestFileAsync(dbEntry.NexusModId);
+                        var latestFile = await nexusApi.GetLatestFileAsync(dbEntry.NexusModId, dbEntry.NexusFileName);
                         if (latestFile != null && latestFile.NexusFileId != dbEntry.NexusFileId)
                         {
                             var localFileId = (userLink?.FileId > 0 ? userLink.FileId : (long?)null)
                                            ?? fileIdStore?.GetFileId(mod.MetaUuid);
                             hasUpdate = localFileId.HasValue
-                                ? localFileId.Value != latestFile.NexusFileId
+                                ? latestFile.NexusFileId > localFileId.Value
                                 : IsNewer(latestFile.NexusFileVersion, mod.MetaVersion);
 
                             if (hasUpdate)
@@ -340,18 +377,55 @@ public static class UpdateChecker
                     var localFileId = fileIdStore?.GetFileId(mod.MetaUuid);
                     if (localFileId == null && IsVersionSyncRequired(mod.MetaVersion, dbEntry.NexusFileVersion))
                     {
-                        entry = EnsureEntry(entries, mod);
-                        entry.NexusFileVersion = dbEntry.NexusFileVersion;
-                        entry.NexusFileId      = dbEntry.NexusFileId;
-                        entry.UpdateNewVersion = dbEntry.NexusFileVersion;
-                        entry.NexusModPageUrl  = $"https://www.nexusmods.com/{Constants.NEXUS_GAME_DOMAIN}/mods/{dbEntry.NexusModId}";
-                        entry.AvailableSources.Add(UpdateSource.NEXUSMODS);
-                        entry.IsSyncRequired   = true;
-                        if (!string.IsNullOrEmpty(dbEntry.NexusModName))
-                            entry.NexusModName = dbEntry.NexusModName;
-                        if (!string.IsNullOrEmpty(dbEntry.NexusFileName))
-                            entry.NexusFileName = dbEntry.NexusFileName;
-                        Logger.Debug($"Nexus [{mod.MetaModuleName}] sync-required: installed={mod.MetaVersion} db={dbEntry.NexusFileVersion}");
+                        // The DB can lag behind Nexus. If the installed version looks NEWER than the
+                        // DB's file, a sync target from the DB could be an older version — find the
+                        // newest file on the same track before offering "Re-Sync".
+                        long   syncFileId  = dbEntry.NexusFileId;
+                        string syncVersion = dbEntry.NexusFileVersion;
+                        string syncName    = dbEntry.NexusFileName;
+                        bool   installedLooksNewer = IsNewer(mod.MetaVersion, dbEntry.NexusFileVersion);
+                        bool   verifiedLatest      = liveVerified;
+
+                        // Ask Nexus only for a full check that couldn't verify above, or when the DB
+                        // is stale. A quick check with a fresh DB skips it and, by the rule below,
+                        // declines to offer a possible downgrade instead of spending a request.
+                        if (!verifiedLatest && nexusApi != null && installedLooksNewer &&
+                            (forceNexusApiCheck || nexusDb.IsStale))
+                        {
+                            var latestFile = await nexusApi.GetLatestFileAsync(dbEntry.NexusModId, dbEntry.NexusFileName);
+                            verifiedLatest = latestFile != null;
+                            if (latestFile != null && latestFile.NexusFileId > syncFileId)
+                            {
+                                syncFileId  = latestFile.NexusFileId;
+                                syncVersion = latestFile.NexusFileVersion;
+                                if (!string.IsNullOrEmpty(latestFile.NexusFileName))
+                                    syncName = latestFile.NexusFileName;
+                            }
+                        }
+
+                        // If the installed version looks newer than the DB and Nexus could not confirm
+                        // what its newest file is, don't offer a sync: it may be a downgrade.
+                        // (When Nexus confirmed it, the target IS the newest file on Nexus, so a sync is
+                        // safe even if the author's version strings disagree, e.g. "1.0" vs 1.0.233.)
+                        if (installedLooksNewer && !verifiedLatest)
+                        {
+                            Logger.Debug($"Nexus [{mod.MetaModuleName}] sync skipped: installed={mod.MetaVersion} looks newer than DB file {syncVersion} and Nexus could not be checked");
+                        }
+                        else
+                        {
+                            entry = EnsureEntry(entries, mod);
+                            entry.NexusFileVersion = syncVersion;
+                            entry.NexusFileId      = syncFileId;
+                            entry.UpdateNewVersion = syncVersion;
+                            entry.NexusModPageUrl  = $"https://www.nexusmods.com/{Constants.NEXUS_GAME_DOMAIN}/mods/{dbEntry.NexusModId}";
+                            entry.AvailableSources.Add(UpdateSource.NEXUSMODS);
+                            entry.IsSyncRequired   = true;
+                            if (!string.IsNullOrEmpty(dbEntry.NexusModName))
+                                entry.NexusModName = dbEntry.NexusModName;
+                            if (!string.IsNullOrEmpty(syncName))
+                                entry.NexusFileName = syncName;
+                            Logger.Debug($"Nexus [{mod.MetaModuleName}] sync-required: installed={mod.MetaVersion} target={syncVersion} (db={dbEntry.NexusFileVersion})");
+                        }
                     }
                 }
 
@@ -370,7 +444,15 @@ public static class UpdateChecker
                     if (dbEntries.Count == 0 && nexusDb != null && knownModId.HasValue)
                     {
                         var modPaks = nexusDb.LookupByModId(knownModId.Value);
-                        if (modPaks.Count > 0)
+                        var renameLocalFileId = fileIdStore?.GetFileId(mod.MetaUuid);
+                        var renameLatestId    = modPaks.Count > 0 ? modPaks.Max(p => p.NexusFileId) : 0;
+                        // Skip when the installed file is already newer than anything the DB knows
+                        // for this mod (DB behind Nexus) — otherwise this offers a downgrade.
+                        if (modPaks.Count > 0 && renameLocalFileId.HasValue && renameLocalFileId.Value >= renameLatestId)
+                        {
+                            Logger.Debug($"Nexus [{mod.MetaModuleName}] pak-rename check skipped: installed fileId {renameLocalFileId} >= DB {renameLatestId}");
+                        }
+                        else if (modPaks.Count > 0)
                         {
                             var latest         = modPaks.OrderByDescending(p => p.NexusFileId).First();
                             var availableNames = string.Join(", ", modPaks.Select(p => p.PakFileName).Distinct());
@@ -403,7 +485,7 @@ public static class UpdateChecker
                             var localFileId = (apiFallbackLink?.FileId > 0 ? apiFallbackLink.FileId : (long?)null)
                                            ?? fileIdStore?.GetFileId(mod.MetaUuid);
                             bool hasUpdate = localFileId.HasValue
-                                ? localFileId.Value != latestFile.NexusFileId
+                                ? latestFile.NexusFileId > localFileId.Value
                                 : IsNewer(latestFile.NexusFileVersion, mod.MetaVersion);
 
                             if (hasUpdate)
@@ -559,7 +641,10 @@ public static class UpdateChecker
                         ?? store?.GetFileId(mod.MetaUuid);
         if (localFileId.HasValue)
         {
-            var result = localFileId.Value != dbEntry.NexusFileId;
+            // Nexus file IDs only ever increase, so the installed file is out of date only
+            // when the DB knows a HIGHER fileId. If the local fileId is higher, the DB is
+            // simply behind Nexus — that is not an update (and must never offer a downgrade).
+            var result = dbEntry.NexusFileId > localFileId.Value;
             if (result)
                 Logger.Debug($"Nexus [{mod.MetaModuleName}] fileId check: local={localFileId.Value} db={dbEntry.NexusFileId} → UPDATE");
             return result;

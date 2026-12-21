@@ -66,6 +66,9 @@ public partial class UpdateEntryViewModel : ViewModelBase
             ExecuteChangeIdentification,
             () => _entry.HasMultipleNexusCandidates && !_entry.IsAmbiguous && !IsDownloadingOrApplying);
         TogglePreserveCommand = new RelayCommand(TogglePreserve);
+        MarkAsCurrentCommand  = new RelayCommand(MarkAsCurrent,
+            () => _fileIdStore != null && _entry.NexusModId.HasValue && _entry.NexusFileId > 0 &&
+                  !IsDownloadingOrApplying);
     }
 
     // === Identity ===
@@ -330,32 +333,91 @@ public partial class UpdateEntryViewModel : ViewModelBase
         PrimaryActionCommand.RaiseCanExecuteChanged();
     }
 
+    // === Mark as current ===
+
+    /// <summary>
+    /// "I already have this version": records the target Nexus file as the installed one without
+    /// downloading. Resolves cases where the version inside the .pak doesn't match what the author
+    /// typed on Nexus (e.g. pak says 3.0.0.0, Nexus says 3.0.1). Update checks are fileId-based
+    /// once a fileId is recorded, so the row stops reappearing.
+    /// </summary>
+    public RelayCommand MarkAsCurrentCommand { get; }
+
+    private void MarkAsCurrent()
+    {
+        if (_fileIdStore == null || !_entry.NexusModId.HasValue || _entry.NexusFileId <= 0) return;
+
+        var target = string.IsNullOrEmpty(_entry.NexusFileVersion) ? _entry.UpdateNewVersion : _entry.NexusFileVersion;
+        var answer = MessageBox.Show(
+            $"Mark \"{ModName}\" as already up to date?\n\n" +
+            $"Installed (.pak says): {_entry.UpdateCurrentVersion}\n" +
+            $"Nexus file: {(_entry.NexusFileName ?? "")} {target}  (file {_entry.NexusFileId})\n\n" +
+            "Nothing is downloaded. The app will remember that your installed copy IS this Nexus file " +
+            "and stop offering it. Only do this if you know you already have that release.",
+            "Mark as current version",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+        if (answer != MessageBoxResult.Yes) return;
+
+        void Record(UpdateEntryViewModel vm)
+        {
+            var e = vm._entry;
+            if (string.IsNullOrEmpty(e.MetaUuid)) return;
+            _fileIdStore.SetFileId(e.MetaUuid, _entry.NexusModId!.Value, _entry.NexusFileId, _entry.NexusFileName ?? "");
+
+            // A manual link's fileId takes priority over the store, so keep it in step.
+            if (_userLinkStore != null && !string.IsNullOrEmpty(e.PakFilePath))
+            {
+                var pakName = Path.GetFileName(e.PakFilePath);
+                var link    = _userLinkStore.GetNexusLink(pakName);
+                if (link != null)
+                    _userLinkStore.SetNexusLink(pakName, _entry.NexusModId!.Value,
+                        uuid: e.MetaUuid, fileId: _entry.NexusFileId,
+                        nexusFileName: _entry.NexusFileName ?? "", pakFilePath: e.PakFilePath);
+            }
+            vm.Status     = UpdateStatus.Updated;
+            vm.StatusText = "Matched";
+        }
+
+        Record(this);
+        foreach (var child in _groupChildren) Record(child);
+        Logger.Info($"Mark as current: {ModName} → Nexus mod {_entry.NexusModId} file {_entry.NexusFileId} ({target})");
+        MarkAsCurrentCommand.RaiseCanExecuteChanged();
+    }
+
     private bool IsDownloadingOrApplying =>
         Status == UpdateStatus.Downloading || Status == UpdateStatus.Applying;
 
+    /// <summary>
+    /// Stop is shown only while bytes are downloading. After that the app extracts, installs and
+    /// verifies, which can't be cancelled, so the button reads "Working…" (disabled) instead.
+    /// </summary>
     public string ActionLabel
     {
         get
         {
-            if (IsNexusUnregistered)          return "Link Nexus";
-            if (IsNexusAmbiguous)             return "Identify";
-            if (Status == UpdateStatus.Retry) return "Retry";
-            if (IsDownloadingOrApplying)      return "■ Stop";
-            if (CanAutoDownload)              return IsSyncRequired ? "Re-Sync" : "Download";
+            if (IsNexusUnregistered)                return "Link Nexus";
+            if (IsNexusAmbiguous)                   return "Identify";
+            if (Status == UpdateStatus.Retry)       return "Retry";
+            if (Status == UpdateStatus.Downloading) return "■ Stop";
+            if (Status == UpdateStatus.Applying)    return "Working…";
+            if (CanAutoDownload)                    return IsSyncRequired ? "Re-Sync" : "Download";
             return IsSyncRequired ? "Re-Sync" : "Open Page";
         }
     }
 
     public string ActionStyle =>
-        IsNexusUnregistered     ? "RegisterActionButton" :
-        IsDownloadingOrApplying ? "StopActionButton"     :
-        CanAutoDownload         ? "PrimaryActionButton"  : "SecondaryActionButton";
+        IsNexusUnregistered                ? "RegisterActionButton"  :
+        Status == UpdateStatus.Downloading ? "StopActionButton"      :
+        Status == UpdateStatus.Applying    ? "SecondaryActionButton" :
+        CanAutoDownload                    ? "PrimaryActionButton"   : "SecondaryActionButton";
 
     /// <summary>
     /// Whether the action button row is clickable.
-    /// True for normal actionable states AND during download (for cancel).
+    /// True for normal actionable states AND during download (for cancel);
+    /// false while installing ("Working…").
     /// </summary>
-    public bool IsActionButtonEnabled => IsActionEnabled || IsDownloadingOrApplying;
+    public bool IsActionButtonEnabled => IsActionEnabled || Status == UpdateStatus.Downloading;
 
     public string ActivePageUrl =>
         ActiveSource == UpdateSource.MODIO ? _entry.ModioProfileUrl : _entry.NexusModPageUrl;
@@ -600,7 +662,7 @@ public partial class UpdateEntryViewModel : ViewModelBase
         var ct = linkedCts?.Token ?? _downloadCts.Token;
 
         Status         = UpdateStatus.Downloading;
-        StatusText     = "Download";
+        StatusText     = "Starting…";
         StatusProgress = "";
 
         try
@@ -629,9 +691,9 @@ public partial class UpdateEntryViewModel : ViewModelBase
                     Status         = UpdateStatus.Applying;
                     StatusText     = p.Text switch
                     {
-                        "Extracting" => "Extract",
-                        "Applying"   => "Apply",
-                        "Backing up" => "Backup",
+                        "Extracting" => "Extracting…",
+                        "Applying"   => "Installing…",
+                        "Backing up" => "Backing up…",
                         _            => p.Text
                     };
                     StatusProgress = "";
@@ -857,8 +919,10 @@ public partial class UpdateEntryViewModel : ViewModelBase
         DownloadRequested?.Invoke(this);
     }
 
+    // Stop is offered only while downloading. Once the file is downloaded and being
+    // installed the button shows "Working…" and is disabled (no half-applied installs).
     private bool CanExecutePrimaryAction() =>
-        IsNexusUnregistered || IsActionEnabled || IsDownloadingOrApplying;
+        IsNexusUnregistered || IsActionEnabled || Status == UpdateStatus.Downloading;
 
     private void ExecuteChangeIdentification()
     {

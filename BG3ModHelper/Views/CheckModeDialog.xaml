@@ -1,0 +1,98 @@
+<Window x:Class="BG3ModHelper.Views.CheckModeDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Check for Updates"
+        Width="460"
+        SizeToContent="Height"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False">
+
+    <Window.Resources>
+        <Style x:Key="ChoiceButton" TargetType="Button">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Padding"         Value="12,10"/>
+            <Setter Property="Margin"          Value="0,0,0,10"/>
+            <Setter Property="Background"      Value="White"/>
+            <Setter Property="BorderBrush"     Value="#d0d0d0"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Cursor"          Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="4" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Stretch"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#0078d4"/>
+                                <Setter TargetName="Bd" Property="Background"  Value="#f3f9ff"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#0078d4"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bd" Property="Background" Value="#f4f4f4"/>
+                                <Setter Property="Opacity" Value="0.6"/>
+                                <Setter Property="Cursor"  Value="Arrow"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0" Text="How do you want to check for updates?"
+                   FontSize="14" FontWeight="SemiBold" Margin="0,0,0,12"/>
+
+        <!-- Choices scroll on small screens; Remember/Cancel stay visible below -->
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
+                <!-- Quick check -->
+                <Button x:Name="QuickBtn" Style="{StaticResource ChoiceButton}" Click="Quick_Click" IsDefault="True">
+                    <StackPanel>
+                        <TextBlock Text="Quick check — community database" FontWeight="SemiBold" FontSize="13"/>
+                        <TextBlock x:Name="DbAgeText" Margin="0,4,0,0" FontSize="12" TextWrapping="Wrap"/>
+                        <TextBlock Margin="0,4,0,0" FontSize="11" Foreground="#555555" TextWrapping="Wrap"
+                                   Text="Uses only a couple of Nexus API requests. Compares your mods against a shared list of Nexus files that BG3 Mod Helper downloads from GitHub."/>
+                        <TextBlock Margin="0,4,0,0" FontSize="11" Foreground="#a05a00" TextWrapping="Wrap"
+                                   Text="Can miss files uploaded to Nexus after the database was last updated. It never offers an older version than the one you have."/>
+                    </StackPanel>
+                </Button>
+
+                <!-- Full check -->
+                <Button x:Name="FullBtn" Style="{StaticResource ChoiceButton}" Click="Full_Click">
+                    <StackPanel>
+                        <TextBlock Text="Full check — ask Nexus directly" FontWeight="SemiBold" FontSize="13"/>
+                        <TextBlock x:Name="FullCostText" Margin="0,4,0,0" FontSize="12" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="RateText" Margin="0,4,0,0" FontSize="11" Foreground="#555555" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="NoKeyText" Margin="0,4,0,0" FontSize="11" Foreground="#c42b2b" TextWrapping="Wrap"
+                                   Visibility="Collapsed"
+                                   Text="Needs a Nexus API key. Add one in Settings to use this option."/>
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+        </ScrollViewer>
+
+        <Grid Grid.Row="2" Margin="0,6,0,0">
+            <StackPanel VerticalAlignment="Center">
+                <CheckBox x:Name="RememberBox" Content="Remember my choice"/>
+                <TextBlock FontSize="10" Foreground="#888888" Margin="20,2,0,0"
+                           Text="Change it later in Settings → Update Check."/>
+            </StackPanel>
+            <Button Content="Cancel" Width="80" Height="28" HorizontalAlignment="Right"
+                    VerticalAlignment="Center" IsCancel="True"/>
+        </Grid>
+    </Grid>
+</Window>

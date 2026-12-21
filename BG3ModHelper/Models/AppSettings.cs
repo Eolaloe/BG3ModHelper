@@ -57,6 +57,15 @@ public class AppSettings
     /// </summary>
     public bool HasSeenSetupSuggestion { get; set; } = false;
 
+    // === Update Check ===
+
+    /// <summary>
+    /// What "Check for Updates" does: "Ask" (show the Quick/Full dialog, default),
+    /// "Quick" (community database, very few Nexus API requests) or
+    /// "Full" (ask Nexus directly for every mod, about 1 request per mod).
+    /// </summary>
+    public string DefaultCheckMode { get; set; } = "Ask";
+
     // === WebView ===
 
     /// <summary>Zoom factor for the slide WebView panel. 1.0 = 100%.</summary>
