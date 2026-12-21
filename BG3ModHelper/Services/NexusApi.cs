@@ -173,7 +173,7 @@ public class NexusApi(string apiKey)
     /// Returns the latest MAIN file for a mod.
     /// Falls back to the most-recently-uploaded file if no MAIN category exists.
     /// </summary>
-    public async Task<NexusModFile?> GetLatestFileAsync(int modId)
+    public async Task<NexusModFile?> GetLatestFileAsync(int modId, string? sameNameAs = null)
     {
         var json = await GetAsync(
             $"/v1/games/{Constants.NEXUS_GAME_DOMAIN}/mods/{modId}/files.json");
@@ -198,6 +198,15 @@ public class NexusApi(string apiKey)
                 })
                 .OrderByDescending(f => f.UploadedAt)
                 .ToList();
+
+            // Stay on the same variant track when we know which file the user has
+            // (e.g. Expansion vs. Bladesinger on the same mod page): newest file with the same name.
+            if (!string.IsNullOrEmpty(sameNameAs))
+            {
+                var sameTrack = candidates.FirstOrDefault(f =>
+                    f.NexusFileName.Equals(sameNameAs, StringComparison.OrdinalIgnoreCase));
+                if (sameTrack != null) return sameTrack;
+            }
 
             return candidates.FirstOrDefault(f =>
                        f.NexusFileCategoryName.Equals("MAIN", StringComparison.OrdinalIgnoreCase))

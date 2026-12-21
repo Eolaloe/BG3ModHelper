@@ -839,11 +839,13 @@ public class UpdateNotificationViewModel : ViewModelBase
         if (_currentSlideEntry.NexusModId.HasValue &&
             _currentSlideEntry.NexusModId.Value != url.NexusModId) return;
 
-        // If the entry has a known fileId, the NXM fileId must also match.
-        // A mismatch means the user clicked a different variant/file on the same mod page —
+        // If the entry has a known fileId, the NXM file must not be OLDER than it.
+        // An older fileId means the user clicked a different/older file on the same mod page —
         // tracking the wrong entry would mark it as Updated incorrectly.
+        // A HIGHER fileId is a newer upload of the mod (the DB was just behind Nexus) —
+        // track it so the row shows progress and ends as Updated instead of looking idle.
         if (_currentSlideEntry.NexusFileId > 0 &&
-            _currentSlideEntry.NexusFileId != url.NexusFileId)
+            url.NexusFileId < _currentSlideEntry.NexusFileId)
         {
             Logger.Warn($"NXM queued: fileId mismatch for [{_currentSlideEntry.ModName}] — " +
                         $"expected {_currentSlideEntry.NexusFileId}, got {url.NexusFileId}. Skipping track.");
@@ -876,7 +878,13 @@ public class UpdateNotificationViewModel : ViewModelBase
                         e.NexusFileId == item.Url.NexusFileId)
                 ?? Entries.FirstOrDefault(e =>
                         e.NexusModId.HasValue && e.NexusModId.Value == item.Url.NexusModId &&
-                        e.NexusFileId == 0);
+                        e.NexusFileId == 0)
+                // Last resort: the row for this mod that is sitting in Downloading/Applying.
+                // Happens when the user downloads a newer file than the one the row expected
+                // (e.g. the community DB lags behind Nexus) — without this the row stays on "Stop".
+                ?? Entries.FirstOrDefault(e =>
+                        e.NexusModId.HasValue && e.NexusModId.Value == item.Url.NexusModId &&
+                        (e.Status == UpdateStatus.Downloading || e.Status == UpdateStatus.Applying));
         }
         if (entry == null) return;
 
@@ -1043,7 +1051,13 @@ public class UpdateNotificationViewModel : ViewModelBase
                         e.NexusFileId == item.Url.NexusFileId)
                 ?? Entries.FirstOrDefault(e =>
                         e.NexusModId.HasValue && e.NexusModId.Value == item.Url.NexusModId &&
-                        e.NexusFileId == 0);
+                        e.NexusFileId == 0)
+                // Last resort: the row for this mod that is sitting in Downloading/Applying.
+                // Happens when the user downloads a newer file than the one the row expected
+                // (e.g. the community DB lags behind Nexus) — without this the row stays on "Stop".
+                ?? Entries.FirstOrDefault(e =>
+                        e.NexusModId.HasValue && e.NexusModId.Value == item.Url.NexusModId &&
+                        (e.Status == UpdateStatus.Downloading || e.Status == UpdateStatus.Applying));
         if (entry == null) return;
 
         Application.Current.Dispatcher.Invoke(() =>

@@ -43,6 +43,9 @@ public class NexusIdDatabase
 
     private static readonly TimeSpan StaleThreshold = TimeSpan.FromDays(7);
 
+    /// <summary>When the community DB was last updated (_meta.last_run), or null if unknown.</summary>
+    public DateTimeOffset? LastUpdated => _lastRun;
+
     /// <summary>
     /// True when the DB has not been updated for more than 7 days.
     /// Used to decide whether to fall back to direct Nexus API calls

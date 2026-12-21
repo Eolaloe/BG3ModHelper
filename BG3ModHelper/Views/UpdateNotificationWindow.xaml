@@ -259,6 +259,12 @@
                                 ToolTipService.InitialShowDelay="200"
                                 ToolTipService.ShowDuration="30000"
                                 ToolTipService.Placement="Left">
+                            <Button.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Header="Mark as current version (I already have this)"
+                                              Command="{Binding MarkAsCurrentCommand}"/>
+                                </ContextMenu>
+                            </Button.ContextMenu>
                             <Button.ToolTip>
                                 <ToolTip MaxWidth="640">
                                     <TextBlock Text="{Binding Changelog}"

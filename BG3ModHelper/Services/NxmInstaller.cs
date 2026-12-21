@@ -43,6 +43,7 @@ public static class NxmInstaller
         var api = new NexusApi(settings.NexusAPIKey ?? "");
 
         Logger.Info($"NxmInstaller: resolving download URL for mod={item.Url.NexusModId} file={item.Url.NexusFileId}");
+        progress?.Report(new DownloadProgress("Requesting link…", 0));
 
         var downloadUrl = await api.GetDownloadUrlAsync(
             item.Url.NexusModId,
@@ -79,12 +80,16 @@ public static class NxmInstaller
             var pak         = ModScanner.InspectPak(primaryPath);
             var modName     = (!string.IsNullOrEmpty(pak?.MetaModuleName)) ? pak!.MetaModuleName : pakFileName;
 
+            progress?.Report(new DownloadProgress("Verifying…", 100));
+
             // Nexus file version + name are more accurate than meta.lsx
             var (nexusVersion, nexusFileName) = await api.GetFileMetaAsync(item.Url.NexusModId, item.Url.NexusFileId);
             var modVersion  = nexusVersion  ?? pak?.MetaVersion ?? "";
             var nexusFile   = nexusFileName ?? "";
 
             Logger.Info($"NxmInstaller: installed {installedPaths.Count} pak(s) from nxm (version: {modVersion})");
+
+            progress?.Report(new DownloadProgress("Finishing…", 100));
 
             // Contribute all installed paks to the community DB
             foreach (var path in installedPaths)

@@ -206,6 +206,17 @@ public static class ModScanner
     private static string BuildVersion(XElement moduleInfo)
     {
         var v64Raw = XAttr(moduleInfo, "Version64");
+
+        // Some mods store a 64-bit packed version in the legacy "Version" attribute
+        // (e.g. 36028797018963968 = 1.0.0.0). Shown raw, it out-ranks every real version
+        // and breaks update comparison — decode it like Version64.
+        if (string.IsNullOrEmpty(v64Raw))
+        {
+            var legacy = XAttr(moduleInfo, "Version");
+            if (long.TryParse(legacy, out var legacyNum) && legacyNum > uint.MaxValue)
+                v64Raw = legacy;
+        }
+
         if (!string.IsNullOrEmpty(v64Raw) && long.TryParse(v64Raw, out var v64))
         {
             // BG3 Version64 uses asymmetric bit fields (matches BG3ModManager / LSLib):

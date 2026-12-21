@@ -220,6 +220,22 @@
                     </StackPanel>
                 </GroupBox>
 
+                <!-- Update Check -->
+                <GroupBox Header="Update Check" Margin="0,0,0,12">
+                    <StackPanel Margin="8">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="Check for Updates:" FontWeight="SemiBold"
+                                       VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <ComboBox x:Name="CheckModeCombo" Width="230" Padding="4,3"
+                                      VerticalContentAlignment="Center"
+                                      DisplayMemberPath="Label" SelectedValuePath="Value"/>
+                        </StackPanel>
+                        <TextBlock Text="Quick uses the community database (only a couple of Nexus API requests, but it can lag behind new uploads). Full asks Nexus directly for every mod (always current, about 1 request per mod)."
+                                   Foreground="#888888" FontSize="11" Margin="0,4,0,0"
+                                   TextWrapping="Wrap"/>
+                    </StackPanel>
+                </GroupBox>
+
                 <!-- Options -->
                 <GroupBox Header="Install Behavior" Margin="0,0,0,12">
                     <StackPanel Margin="8">
